@@ -76,7 +76,7 @@ window.BKN = window.BKN || {};
     catch (e) { return false; }
   }
 
-  /* ---------------- Gist API（经本站 /api/gist 转发） ----------------
+  /* ---------------- Gist API（经本站 /api/repo?gist= 转发） ----------------
      浏览器不再直连 api.github.com：跨境慢且不稳，站点侧也不允许再开
      /proxy 透传（Vercel 明确把 proxy 列为禁止用途）。
      这里只做「列表 / 读一个 / 新建 / 更新」四个固定动作。 */
@@ -87,8 +87,13 @@ window.BKN = window.BKN || {};
     const headers = { 'Authorization': 'Bearer ' + t, 'Accept': 'application/json' };
     if (o.body) headers['Content-Type'] = 'application/json';
     o.headers = Object.assign(headers, o.headers || {});
+    // 端点合并进 /api/repo：Hobby 计划每次部署最多 12 个 Function，
+    // 草稿箱与书籍仓库同属「用户令牌访问 GitHub 账号侧资源」，用 ?gist= 区分动作。
     const m = /^\/([A-Za-z0-9]{6,64})/.exec(String(path || ''));
-    const url = '/api/gist' + (m ? '?id=' + encodeURIComponent(m[1]) : '');
+    const verb = (o.method || 'GET').toUpperCase();
+    const url = m
+      ? '/api/repo?gist=' + (verb === 'GET' ? 'get' : 'update') + '&id=' + encodeURIComponent(m[1])
+      : '/api/repo?gist=' + (verb === 'GET' ? 'list' : 'create');
     const res = await net.fetch(url, o);
     if (res.status === 401) {
       const m = '登录已失效（401）：请重新用 GitHub 登录，或在设置里填写含 gist 权限的令牌';
