@@ -99,9 +99,10 @@ window.BKN = window.BKN || {};
         if (txt && txt.trim()[0] === '{') return JSON.parse(txt);
       }
     } catch (e) { /* 下一层 */ }
-    // 兜底：本站 BFF 读仓库文件（服务端访问 GitHub，浏览器不做跨境请求）
-    const viaRepo = '/api/repo?text=1&p=' + encodeURIComponent(path);
-    const r2 = await fetch(viaRepo + '&v=' + stamp(), { cache: 'no-store' });
+    // raw 兜底（GitHub Pages / 本地静态服务器没有 v 参数也能取）
+    const raw = 'https://raw.githubusercontent.com/' + CFG.REPO_OWNER + '/' + CFG.REPO_NAME
+      + '/' + (CFG.BRANCH || 'main') + '/' + path;
+    const r2 = await fetch(raw + '?v=' + stamp(), { cache: 'no-store' });
     if (!r2.ok) throw new Error('无法获取 ' + path);
     return await r2.json();
   }

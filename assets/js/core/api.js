@@ -1,9 +1,11 @@
 /* ============================================================
    api.js — 书库读取 + 发布到 GitHub 仓库
    ------------------------------------------------------------
-   读取：同源 → jsDelivr → 本站 /api/repo（服务端读仓库）。浏览器不做跨境请求。
-   写入：POST/PUT 本站 /api/repo，由 Function 带着用户令牌去提交；也支持
-        自建 Worker（PUBLISH_MODE='worker'，POST /publish）。
+   读取：书籍索引与 .book 文件走站点相对路径（GitHub Pages 同源），
+        不经过任何后端，天然免 CORS。
+   写入：两种通道
+        github —— 浏览器持有 PAT，直接调 Contents API；
+        worker —— POST 给自建 Worker，由它代为提交。
    ============================================================ */
 window.BKN = window.BKN || {};
 
@@ -44,10 +46,8 @@ window.BKN = window.BKN || {};
   const REPO = CFG.REPO_NAME;
   const BRANCH = CFG.BRANCH || 'main';
 
-  // 仓库读写走本站 BFF（/api/repo）：由服务端带令牌问 GitHub。
-  // 以前是 api.github.com / raw 直连（慢、易断）+ 站点 /proxy 中转（违反 Vercel 代理禁令）。
-  const repoApi = q => '/api/repo?' + q;
-  const rawUrl = p => repoApi('text=1&p=' + encodeURIComponent(p));
+  const repoPath = p => 'https://api.github.com/repos/' + OWNER + '/' + REPO + p;
+  const rawUrl = p => 'https://raw.githubusercontent.com/' + OWNER + '/' + REPO + '/' + BRANCH + '/' + p;
 
   /* ---------------- CDN / 数据源 ---------------- */
   /** jsDelivr 的 gh 基地址列表（可被 CFG.CDN.base 覆盖） */
@@ -403,23 +403,16 @@ window.BKN = window.BKN || {};
   }
   const bookUrl = id => bookPath(id) + '?v=' + (verOf(id) || stamp());
 
-  /** 书籍内容一定是 JSON；以 '<' 开头说明拿到的是站点的 HTML 错误页，视为该层失败 */
-  const isBookText = t => !!t && !/^\s*</.test(t);
-
   /** 按既定层级取单个路径的文本，返回 {txt, layer}；全挂则抛错 */
   async function fetchLayer(p, v) {
     try {
-      const t = await getText(p + '?v=' + v, siteTimeout());
-      if (isBookText(t)) return { txt: t, layer: 'site' };
+      return { txt: await getText(p + '?v=' + v, siteTimeout()), layer: 'site' };
     } catch (e) { /* 下一层 */ }
     try {
       const hit = await raceText(cdnBases().map(b => ({ url: b + '/' + p + '?v=' + v, src: 'cdn' })));
-      if (isBookText(hit.txt)) return { txt: hit.txt, layer: 'cdn', url: hit.url };
-      throw new Error('CDN 返回的是 HTML');
+      return { txt: hit.txt, layer: 'cdn', url: hit.url };
     } catch (e) { /* 下一层 */ }
-    const t = await getText(rawUrl(p) + '?v=' + v);
-    if (!isBookText(t)) throw new Error('仓库返回的是 HTML 错误页');
-    return { txt: t, layer: 'raw' };
+    return { txt: await getText(rawUrl(p) + '?v=' + v), layer: 'raw' };
   }
 
   /** 取回 .book 全文（自动识别分块清单并拼接）。层级与 loadIndex 一致。 */
@@ -458,44 +451,51 @@ window.BKN = window.BKN || {};
     throw new Error('书籍分块下载失败：' + ((lastErr && lastErr.message) || '所有数据源均不可用'));
   }
 
-  /* ---------------- 仓库 BFF（/api/repo） ----------------
-     浏览器不再直连 api.github.com / raw：跨境请求既慢又不稳，
-     而原来的 /proxy 中转属于 Vercel 明令禁止的「proxy」用途。
-     统一走本站 Function，服务端带令牌访问 GitHub，前端只认业务结果。 */
-  async function repoFetch(q, opt) {
+  /* ---------------- GitHub 底层 ---------------- */
+  async function gh(path, opt) {
     const token = await resolveToken();
-    const o = Object.assign({}, opt || {});
-    const headers = Object.assign({}, o.headers || {});
-    if (token) headers['Authorization'] = 'Bearer ' + token;
-    if (o.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
-    o.headers = headers;
-    const res = await net.fetch(repoApi(q), o);
+    if (!token) throw new Error('尚未填写 GitHub 访问令牌（或未在群档案登录 GitHub 账号）');
+    const o = Object.assign({
+      headers: {
+        'Authorization': 'Bearer ' + token,
+        'Accept': 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28'
+      }
+    }, opt || {});
+    const res = await net.fetch(repoPath(path), o);
     if (res.status === 401) throw new Error('令牌无效或已过期（401）');
     if (res.status === 403) throw new Error('权限不足或被限流（403），请确认令牌含 repo / contents:write 权限');
-    if (res.status === 404) return null;
-    let j = null;
-    try { j = await res.json(); } catch (e) { j = null; }
-    if (!res.ok) throw new Error((j && j.error) || ('HTTP ' + res.status));
-    return j;
+    if (res.status === 404) throw new Error('仓库或路径不存在（404）：' + CFG.REPO_OWNER + '/' + CFG.REPO_NAME);
+    if (!res.ok) {
+      let msg = 'HTTP ' + res.status;
+      try { const j = await res.json(); if (j && j.message) msg += ' · ' + j.message; } catch (e) {}
+      throw new Error(msg);
+    }
+    if (res.status === 204) return null;
+    return res.json();
   }
 
   async function ghGet(path) {
-    const j = await repoFetch('p=' + encodeURIComponent(path));
-    if (!j || !j.sha) return null;
-    return { sha: j.sha, content: j.text || '' };
+    try {
+      const j = await gh('/contents/' + encodeURI(path) + '?ref=' + (CFG.BRANCH || 'main'));
+      if (!j || !j.sha) return null;
+      return { sha: j.sha, content: j.content ? b64ToUtf8(j.content) : '' };
+    } catch (e) {
+      if (/404/.test(e.message)) return null;
+      throw e;
+    }
   }
 
   async function ghPut(path, text, message, sha) {
-    const body = { text: text, message: message };
+    const body = {
+      message: message,
+      content: utf8ToB64(text),
+      branch: CFG.BRANCH || 'main'
+    };
     if (sha) body.sha = sha;
-    return repoFetch('p=' + encodeURIComponent(path), { method: 'PUT', body: JSON.stringify(body) });
-  }
-
-  /** 删仓库文件（下架书、清理旧分块） */
-  async function ghDel(path, message, sha) {
-    return repoFetch('p=' + encodeURIComponent(path), {
-      method: 'DELETE',
-      body: JSON.stringify({ message: message, sha: sha })
+    return gh('/contents/' + encodeURI(path), {
+      method: 'PUT',
+      body: JSON.stringify(body)
     });
   }
 
@@ -503,11 +503,13 @@ window.BKN = window.BKN || {};
   async function checkToken() {
     const token = await resolveToken(true);
     if (!token) throw new Error('尚未填写令牌，且未在群档案登录');
-    const me = await repoFetch('user=1');
-    if (!me || !me.login) throw new Error('令牌校验失败');
-    const repo = await repoFetch('info=1');
-    if (!repo) throw new Error('仓库不可访问');
-    return { user: me.login, repo: repo.full_name, private: repo.private, push: !!repo.push };
+    const res = await net.fetch('https://api.github.com/user', {
+      headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json' }
+    });
+    if (!res.ok) throw new Error('令牌校验失败（' + res.status + '）');
+    const user = await res.json();
+    const repo = await gh('').catch(e => { throw new Error(e.message); });
+    return { user: user.login, repo: repo.full_name, private: repo.private, push: !!(repo.permissions && repo.permissions.push) };
   }
 
   /* ---------------- 发布 ---------------- */
@@ -648,7 +650,10 @@ window.BKN = window.BKN || {};
     for (const name of staleParts) {
       const po = await ghGet(CFG.BOOKS_DIR + '/' + name);
       if (po) {
-        await ghDel(CFG.BOOKS_DIR + '/' + name, 'book: drop stale part ' + name, po.sha).catch(() => {});
+        await gh('/contents/' + encodeURI(CFG.BOOKS_DIR + '/' + name), {
+          method: 'DELETE',
+          body: JSON.stringify({ message: 'book: drop stale part ' + name, sha: po.sha, branch: BRANCH })
+        }).catch(() => {});
       }
     }
 
@@ -772,11 +777,17 @@ window.BKN = window.BKN || {};
       for (const name of m.parts) {
         const po = await ghGet(CFG.BOOKS_DIR + '/' + name);
         if (po) {
-          await ghDel(CFG.BOOKS_DIR + '/' + name, 'book: unpublish part ' + name, po.sha).catch(() => {});
+          await gh('/contents/' + encodeURI(CFG.BOOKS_DIR + '/' + name), {
+            method: 'DELETE',
+            body: JSON.stringify({ message: 'book: unpublish part ' + name, sha: po.sha, branch: BRANCH })
+          }).catch(() => {});
         }
       }
     }
-    await ghDel(bpath, 'book: unpublish ' + id, old.sha);
+    await gh('/contents/' + encodeURI(bpath), {
+      method: 'DELETE',
+      body: JSON.stringify({ message: 'book: unpublish ' + id, sha: old.sha, branch: CFG.BRANCH || 'main' })
+    });
     const idx = await ghGet(CFG.INDEX_FILE);
     if (idx && idx.content) {
       try {

@@ -3,7 +3,7 @@
 
    通道 A（github）：复用主站 OAuth 会话。
      · Cookie github_token 的 Domain=.blacknet.cc.cd，book 子域
-       同源请求自动携带；同源 /api/gh/me 读，失败回退 oauth.blacknet.cc.cd/me；
+       同源请求自动携带；经 net 代理调 oauth.blacknet.cc.cd/me；
      · 登录跳转经主站中转：book → grp?login-next=<地址> → 回跳。
    通道 B（email）：本站邮箱账号（auth.blacknet.cc.cd，KV 存储）。
      · 令牌存 localStorage（bbn.email.token），Bearer 调用；
@@ -40,7 +40,7 @@
   function clearCache() { try { sessionStorage.removeItem(CACHE_KEY); } catch (e) {} }
 
   /* ---------------- 通道 A：群档案 GitHub ---------------- */
-  const GH_LOCAL = '/api/gh';   // 同源 Vercel Function（快、零 CORS）；失败回退 CF oauth 直连
+  const GH_LOCAL = '/api/gh';   // 同源 Netlify Function（快、零 CORS）；失败回退 CF oauth 直连
 
   async function ghMe() {
     // 主路径：同源 Function（服务端读 Cookie github_token 问 GitHub）

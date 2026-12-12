@@ -76,20 +76,17 @@ window.BKN = window.BKN || {};
     catch (e) { return false; }
   }
 
-  /* ---------------- Gist API（经本站 /api/gist 转发） ----------------
-     浏览器不再直连 api.github.com：跨境慢且不稳，站点侧也不允许再开
-     /proxy 透传（Vercel 明确把 proxy 列为禁止用途）。
-     这里只做「列表 / 读一个 / 新建 / 更新」四个固定动作。 */
+  /* ---------------- GitHub Gist API ---------------- */
   async function gapi(path, opt) {
     const t = await ensureToken();
     if (!t) throw new Error('no-token');
-    const o = Object.assign({}, opt || {});
-    const headers = { 'Authorization': 'Bearer ' + t, 'Accept': 'application/json' };
-    if (o.body) headers['Content-Type'] = 'application/json';
-    o.headers = Object.assign(headers, o.headers || {});
-    const m = /^\/([A-Za-z0-9]{6,64})/.exec(String(path || ''));
-    const url = '/api/gist' + (m ? '?id=' + encodeURIComponent(m[1]) : '');
-    const res = await net.fetch(url, o);
+    const o = Object.assign({
+      headers: {
+        'Authorization': 'Bearer ' + t,
+        'Accept': 'application/vnd.github+json'
+      }
+    }, opt || {});
+    const res = await net.fetch('https://api.github.com/gists' + path, o);
     if (res.status === 401) {
       const m = '登录已失效（401）：请重新用 GitHub 登录，或在设置里填写含 gist 权限的令牌';
       setStatus('err', m); throw new Error(m);
@@ -119,11 +116,10 @@ window.BKN = window.BKN || {};
     if (!t) return false;
     _scopeChecked = true;
     try {
-      // 同源自检接口：由 Function 带回 GitHub 的 x-oauth-scopes
-      const res = await net.fetch('/api/repo?user=1', {
-        headers: { 'Authorization': 'Bearer ' + t, 'Accept': 'application/json' }
+      const res = await net.fetch('https://api.github.com/user', {
+        headers: { 'Authorization': 'Bearer ' + t, 'Accept': 'application/vnd.github+json' }
       });
-      const raw = res.headers.get('X-OAuth-Scopes');
+      const raw = res.headers.get('x-oauth-scopes');
       if (raw === null) return true;                       // 无法判断 → 不拦
       _scopes = raw.split(',').map(s => s.trim()).filter(Boolean);
       const ok = _scopes.indexOf('gist') >= 0;

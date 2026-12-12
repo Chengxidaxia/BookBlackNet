@@ -1,7 +1,7 @@
 /* ============================================================
    core/upload.js — 图片上传（双通道）
 
-   主通道: 站点同源 Vercel Function /api/imgup → pixhost.to
+   主通道: 站点同源 Netlify Function /api/imgup → pixhost.to
            （无密钥、无 CORS，服务端转发；返回 pixhost 直链）
    兜底:   CF upload.blacknet.cc.cd（Bearer PAT / Cookie）
            → 返回 img.blacknet.cc.cd 旧图床链接

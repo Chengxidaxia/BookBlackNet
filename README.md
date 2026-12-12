@@ -41,6 +41,7 @@ BookBlackNet/
 ├─ collections.html works.html    作品集 / 作品管理
 ├─ api/                     Vercel Functions（线上）
 │  ├─ _lib.mjs              req/res 适配
+│  ├─ auth.js    /api/auth    邮箱账号：注册 / 登录 / 会话
 │  ├─ gh.js      /api/gh      群档案 GitHub 登录态（/me、/logout）
 │  ├─ imgup.js   /api/imgup   图片上传转发（pixhost）
 │  ├─ shelf.js   /api/shelf   账号书架（收藏 + 进度）
@@ -48,13 +49,12 @@ BookBlackNet/
 │  ├─ collections.js /api/collections  作品集：服务端代写进仓库
 │  ├─ publish.js /api/publish 作品发布：服务端代写（BOT_GH_TOKEN）
 │  ├─ content.js /api/content 作品分类：读写 Upstash 的 bn:content
-│  ├─ repo.js    /api/repo    书籍仓库读写（读文件 / 列目录 / 写 / 删，BFF）
-│  ├─ gist.js    /api/gist    草稿箱（Gist 列表 / 读 / 建 / 改，BFF）
 │  └─ token.js   /api/token   把 HttpOnly Cookie 里的令牌还给本人
-├─ lib/                     平台无关核心（api/ 入口共用）
+├─ lib/                     平台无关核心（api / netlify 两套入口共用）
 │  ├─ gh-core.mjs  imgup.mjs
 │  ├─ cloud.mjs               Upstash / 身份解析 / CORS / 响应工具
 │  └─ gh-publish.mjs          GitHub Contents 读写、清单与索引合并
+├─ netlify/functions/       Netlify 版入口（只在主仓库的开发副本里，不同步）
 ├─ assets/
 │  ├─ css/  base home books detail read shelf write convert sponsor
 │  └─ js/
@@ -329,15 +329,18 @@ python -m http.server 8123
 `vercel.json` 里的关键规则：
 
 - `cleanUrls: true` → 线上是 `/books`、`/shelf`、`/book?id=…`，没有 `.html`
-- `/api/*` 各自 rewrite 到同名 Function；`/api/repo`、`/api/gist` 是书籍仓库与草稿箱的 BFF
-- **没有 `/proxy/*`**：Vercel 明令禁止把平台当代理（Acceptable Use Policy §2），
-  原来转发 `api.github.com` / `raw.githubusercontent.com` 的规则已全部删除；
-  浏览器不再直连 GitHub，读写统一走 `/api/repo`、`/api/gist`，由服务端出站
+- `/api/*` 各自 rewrite 到同名 Function
+- `/proxy/<host>/*` 转发到 `api.github.com`、`raw.githubusercontent.com`、`oauth/upload/img/api.blacknet.cc.cd`
 - `/docs/books/*` 强制 `application/octet-stream` + 60 秒缓存，避免被当成 HTML 解析
-- `/assets/js/*` 不缓存（改版立刻生效），`/README.md`、`/vercel.json` 直接 404
+- `/assets/js/*` 不缓存（改版立刻生效），`/netlify.toml`、`/README.md`、`/vercel.json` 直接 404
 
-GitHub Pages 只作纯静态镜像：直接切本仓库，根目录已有 `CNAME`（`book.blacknet.cc.cd`），
-没有后端 Function，页面能开但读不到数据。生产仍以 Vercel 直连本仓库为准。
+Netlify / GitHub Pages 是备用通道：
+
+- Pages：直接切本仓库，根目录已有 `CNAME`（`book.blacknet.cc.cd`），无需额外配置；
+- Netlify：配置文件是主仓库里的 `book/netlify.toml`（**不随本仓库同步**），
+  用的时候从主仓库取，Base directory 填 `book`、无构建、`publish = "."`。
+
+三种都能跑，但同源最稳的是 Vercel 直连本仓库 —— 发布完刷新即见，不依赖缓存。
 
 ---
 
@@ -349,7 +352,7 @@ GitHub Pages 只作纯静态镜像：直接切本仓库，根目录已有 `CNAME
 | 无 `CompressionStream` | `crypto.pack` 不压缩直接写，`zip` 字段记 `none`，互转仍自洽 |
 | 无 IndexedDB | 提示浏览器过旧，不落稿 |
 | ≤900px 窄屏 | 汉堡抽屉导航；输入框 16px（避免 iOS 聚焦放大）；`.page` 用 `100dvh` |
-| 站在 GitHub Pages 上（无 Function） | `/api/*` 全部 404：书单/正文读不到，登录不可用；静态页面仍可浏览 |
+| 没有 `/proxy` 转发 | `net.js` 收到 404 自动降级直连，功能不受影响 |
 | 本地 / 离线 | 书架、书稿全在本地；云同步静默降级为 `off`，不打扰写作 |
 
 ---
