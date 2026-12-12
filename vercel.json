@@ -19,14 +19,6 @@
     { "source": "/api/publish", "destination": "/api/publish" },
     { "source": "/api/repo", "destination": "/api/repo" },
 
-    { "source": "/proxy/api.github.com/:path*", "destination": "https://api.github.com/:path*" },
-    { "source": "/proxy/raw.githubusercontent.com/:path*", "destination": "https://raw.githubusercontent.com/:path*" },
-    { "source": "/proxy/oauth.blacknet.cc.cd/:path*", "destination": "https://oauth.blacknet.cc.cd/:path*" },
-    { "source": "/proxy/upload.blacknet.cc.cd/:path*", "destination": "https://upload.blacknet.cc.cd/:path*" },
-    { "source": "/proxy/img.blacknet.cc.cd/:path*", "destination": "https://img.blacknet.cc.cd/:path*" },
-    { "source": "/proxy/api.blacknet.cc.cd/:path*", "destination": "https://api.blacknet.cc.cd/:path*" },
-
-    { "source": "/netlify.toml", "destination": "/404.html" },
     { "source": "/README.md", "destination": "/404.html" },
     { "source": "/vercel.json", "destination": "/404.html" }
   ],

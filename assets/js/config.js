@@ -18,7 +18,7 @@ window.BOOK = {
   INDEX_FILE: 'docs/books/index.json', // 书目索引
 
   /* ---- 书籍数据源（.book / index.json 的读取顺序） ----
-     site（本站同源） → cdn（jsDelivr） → raw（raw.githubusercontent）
+     site（本站同源） → cdn（jsDelivr） → repo（本站 /api/repo 读仓库）
      · 站点与书籍在同一个仓库时，同源最稳最快，CDN 只作备份；
      · 站点仓库与书籍仓库分开时（书籍在 BookBlackNet 仓库），
        同源会 404，自动落到 jsDelivr，再由 raw 兜底。
@@ -52,36 +52,25 @@ window.BOOK = {
   OAUTH_BASE: '',        // 例：https://oauth.blacknet.cc.cd（可选，用于显示登录态）
 
   /* ---- 邮箱账号服务（本站注册/登录） ----
-     主路径：Netlify Function 同源 /api/auth（无 CORS 无质询）；
-     兜底：CF auth Worker（auth.blacknet.cc.cd，KV 存储）。 */
+     邮箱账号已停用（2026-11），只保留 CF auth Worker 作为兜底；
+     Vercel 侧没有 /api/auth 接口，请求失败会自动走 AUTH_URL_FALLBACK。 */
   AUTH_URL: '/api/auth',
   AUTH_URL_FALLBACK: 'https://auth.blacknet.cc.cd',
 
-  /* ---- 同源反代（前端使用，后端零改动）----
-     浏览器直连 api.github.com / raw.githubusercontent.com 在部分网络下不可达，
-     或站点自身没有可用出口时，可改走站点同源路径，由 netlify.toml 转发：
-         https://api.github.com/repos/...  →  /proxy/api.github.com/repos/...
-     同源请求浏览器不做 CORS 校验、不发预检，GitHub 侧也不需要任何配置。
+  /* ---- 同源反代：已停用（合规）----
+     Vercel 的 Fair Use / 使用条款把「代理」列为禁止用途，不允许把平台当成
+     反向代理转发第三方流量。原 /proxy/<host>/<path> 转发规则已从
+     vercel.json 删除，前端也不再发这类请求。
 
-     mode : 'auto'   先试反代，站点没配就自动改直连（默认）
-            'always' 只走反代（便于排查）
-            'off'    完全直连
-     hosts: 允许走反代的地址。oauth/upload 依赖登录 Cookie 或令牌，
-     Cookie 的 Domain=.blacknet.cc.cd 在同源代理下也会自动携带。 */
+     生产域 book.blacknet.cc.cd 在后端 CORS 白名单里，api.github.com /
+     oauth / upload / img 全部直连；GitHub 的 api 与 raw 本身返回
+     Access-Control-Allow-Origin: *，跨域读写不需要中转。
+     换域名部署若被 CORS 拦，请把新域加进后端白名单，不要恢复站点转发。 */
   PROXY: {
-    mode: 'auto',
+    mode: 'off',
     base: '/proxy',
-    // 正式域直连：后端 CORS 白名单已含 book.blacknet.cc.cd（需部署
-    // backend/ 的 oauth / upload worker 后生效），Cookie 同域自动携带，
-    // 且用户浏览器 IP 不会被 CF 质询（Netlify 数据中心 IP 会被质询）。
-    skipOn: ['book.blacknet.cc.cd'],
-    hosts: [
-      'api.github.com',               // 书目索引、书籍读写、令牌校验
-      'raw.githubusercontent.com',    // 读取兜底（同源与 CDN 都失败时）
-      'oauth.blacknet.cc.cd',         // 群档案账号登录态（/me）
-      'upload.blacknet.cc.cd',        // 复用主站图床上传
-      'img.blacknet.cc.cd'            // 图床读取（CDN 缓存在 CF 边缘）
-    ]
+    skipOn: [],
+    hosts: []
   },
 
   /* ---- 站点主密钥 ----
