@@ -9,7 +9,7 @@
 //   · Cookie 是 HttpOnly，前端 JS 读不到，必须经此端点中转；
 //   · 响应不设缓存头（no-store），令牌不落 CDN / 中间层；
 //   · 只回给发起请求的浏览器本人（读他自己的 Cookie），无提权。
-import { toWebRequest, sendResponse } from '../lib/vercel.mjs';
+import { toWebRequest, sendResponse } from './_lib.mjs';
 
 function readCookie(request, name) {
   const raw = request.headers.get('cookie') || '';
