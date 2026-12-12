@@ -17,6 +17,7 @@
     { "source": "/api/works", "destination": "/api/works" },
     { "source": "/api/collections", "destination": "/api/collections" },
     { "source": "/api/publish", "destination": "/api/publish" },
+    { "source": "/api/repo", "destination": "/api/repo" },
 
     { "source": "/proxy/api.github.com/:path*", "destination": "https://api.github.com/:path*" },
     { "source": "/proxy/raw.githubusercontent.com/:path*", "destination": "https://raw.githubusercontent.com/:path*" },
