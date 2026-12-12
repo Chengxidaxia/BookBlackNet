@@ -48,8 +48,8 @@ BookBlackNet/
 │  ├─ collections.js /api/collections  作品集：服务端代写进仓库
 │  ├─ publish.js /api/publish 作品发布：服务端代写（BOT_GH_TOKEN）
 │  ├─ content.js /api/content 作品分类：读写 Upstash 的 bn:content
-│  ├─ repo.js    /api/repo    书籍仓库读写 + 草稿箱（?gist= 分支；BFF）
-│  │                           Hobby 上限 12 个 Function，草稿箱并入此文件
+│  ├─ repo.js    /api/repo    书籍仓库读写（读文件 / 列目录 / 写 / 删，BFF）
+│  ├─ gist.js    /api/gist    草稿箱（Gist 列表 / 读 / 建 / 改，BFF）
 │  └─ token.js   /api/token   把 HttpOnly Cookie 里的令牌还给本人
 ├─ lib/                     平台无关核心（api/ 入口共用）
 │  ├─ gh-core.mjs  imgup.mjs
@@ -329,10 +329,10 @@ python -m http.server 8123
 `vercel.json` 里的关键规则：
 
 - `cleanUrls: true` → 线上是 `/books`、`/shelf`、`/book?id=…`，没有 `.html`
-- `/api/*` 各自 rewrite 到同名 Function；`/api/repo` 是书籍仓库与草稿箱的 BFF
+- `/api/*` 各自 rewrite 到同名 Function；`/api/repo`、`/api/gist` 是书籍仓库与草稿箱的 BFF
 - **没有 `/proxy/*`**：Vercel 明令禁止把平台当代理（Acceptable Use Policy §2），
   原来转发 `api.github.com` / `raw.githubusercontent.com` 的规则已全部删除；
-  浏览器不再直连 GitHub，读写统一走 `/api/repo`（草稿箱用 `?gist=`），由服务端出站
+  浏览器不再直连 GitHub，读写统一走 `/api/repo`、`/api/gist`，由服务端出站
 - `/docs/books/*` 强制 `application/octet-stream` + 60 秒缓存，避免被当成 HTML 解析
 - `/assets/js/*` 不缓存（改版立刻生效），`/README.md`、`/vercel.json` 直接 404
 

@@ -17,11 +17,6 @@
 //   · 只提供固定动作：读文件、列目录、仓库信息、令牌自检、写、删；
 //   · 写与删必须带用户自己的令牌，服务端不代写；
 //   · 不接受任意 host，不接受把 GitHub 的响应原样透传。
-//
-// 为什么 gist 也在这里：Vercel Hobby 每次部署最多 12 个 Serverless Functions
-// （超出时构建能过、部署报 exceeded_serverless_functions_per_deployment）。
-// 书阁原本已有 11 个，再加 repo + gist 就是 13 个；草稿箱与书籍同属
-// 「用用户令牌访问 GitHub 账号侧资源」，合到一个函数里，用 ?gist= 区分动作。
 // ============================================================
 
 import { cors, sendJSON, readBody, ghToken } from '../lib/cloud.mjs';
@@ -33,9 +28,6 @@ const BRANCH = process.env.BOOK_REPO_BRANCH || 'main';
 const ROOT = 'docs/';                 // 只允许访问书籍目录
 const MAX_TEXT = 8 * 1024 * 1024;     // 单文件上限：8MiB 纯文本
 const API = 'https://api.github.com';
-const GIST = API + '/gists';
-const MAX_GIST_FILES = 40;
-const MAX_GIST_CHARS = 1024 * 1024;    // 单个草稿文件 1MiB
 
 function tokenOf(req) {
   const h = (req.headers && (req.headers.authorization || req.headers.Authorization)) || '';
@@ -53,30 +45,6 @@ function safePath(v) {
   if (/[\u0000-\u001f]/.test(p)) return '';
   p = p.replace(/^\.\//, '');
   return p.indexOf(ROOT) === 0 ? p : '';
-}
-
-/** gist 请求体只保留接口认识的字段，避免把任意 JSON 送到 GitHub */
-function gistPayload(body, forUpdate) {
-  const out = {};
-  if (!body || typeof body !== 'object') return out;
-  if (typeof body.description === 'string') out.description = body.description.slice(0, 300);
-  if (!forUpdate && typeof body.public === 'boolean') out.public = body.public;
-  if (body.files && typeof body.files === 'object') {
-    const files = {};
-    for (const name of Object.keys(body.files).slice(0, MAX_GIST_FILES)) {
-      const f = body.files[name];
-      if (f === null) { files[name] = null; continue; }
-      if (!f || typeof f !== 'object' || typeof f.content !== 'string') continue;
-      if (f.content.length > MAX_GIST_CHARS) {
-        const e = new Error('单个草稿文件过大（上限 1MiB）：' + name);
-        e.status = 413;
-        throw e;
-      }
-      files[name] = { content: f.content };
-    }
-    out.files = files;
-  }
-  return out;
 }
 
 function ghHeaders(token) {
@@ -131,51 +99,6 @@ export default async function handler(req, res) {
   const method = (req.method || 'GET').toUpperCase();
 
   try {
-    /* ---- 草稿箱（GitHub Gist）：?gist=list|get|create|update ---- */
-    const gistAction = q.get('gist');
-    if (gistAction) {
-      if (!token) return sendJSON(res, 401, { error: '未登录：gist 操作需要 GitHub 令牌' });
-      const gid = String(q.get('id') || '').trim();
-      if (gid && !/^[A-Za-z0-9]{6,64}$/.test(gid)) return sendJSON(res, 400, { error: 'gist id 不合法' });
-
-      if (gistAction === 'list' && method === 'GET') {
-        const r = await fetch(GIST + '?per_page=100', { headers: ghHeaders(token) });
-        const j = await r.json().catch(() => null);
-        if (!r.ok) return sendJSON(res, r.status === 401 ? 401 : 502, { error: (j && j.message) || ('HTTP ' + r.status) });
-        return sendJSON(res, 200, Array.isArray(j)
-          ? j.map(g => ({ id: g.id, description: g.description, updated_at: g.updated_at, files: Object.keys(g.files || {}) }))
-          : []);
-      }
-
-      if (gistAction === 'get' && method === 'GET') {
-        if (!gid) return sendJSON(res, 400, { error: '读取需要 ?id=' });
-        const r = await fetch(GIST + '/' + gid, { headers: ghHeaders(token) });
-        const j = await r.json().catch(() => ({}));
-        if (r.status === 404) return sendJSON(res, 404, { error: 'Gist 不存在（404）' });
-        if (r.status === 401) return sendJSON(res, 401, { error: '登录已失效（401）' });
-        if (!r.ok) return sendJSON(res, 502, { error: (j && j.message) || ('Gist API ' + r.status) });
-        return sendJSON(res, 200, j);
-      }
-
-      if ((gistAction === 'create' || gistAction === 'update') && (method === 'POST' || method === 'PATCH' || method === 'PUT')) {
-        if (gistAction === 'update' && !gid) return sendJSON(res, 400, { error: '更新需要 ?id=' });
-        const payload = gistPayload(await readBody(req), gistAction === 'update');
-        const r = await fetch(gistAction === 'create' ? GIST : GIST + '/' + gid, {
-          method: gistAction === 'create' ? 'POST' : 'PATCH',
-          headers: Object.assign({ 'Content-Type': 'application/json' }, ghHeaders(token)),
-          body: JSON.stringify(payload),
-        });
-        const j = await r.json().catch(() => ({}));
-        if (r.status === 401) return sendJSON(res, 401, { error: '登录已失效（401）：请填写含 gist 权限的令牌' });
-        if (r.status === 403) return sendJSON(res, 403, { error: '账号缺少 gist 权限（403）：请重新登录并同意 gist' });
-        if (r.status === 404) return sendJSON(res, 404, { error: 'Gist 不存在（404）' });
-        if (!r.ok) return sendJSON(res, 502, { error: (j && j.message) || ('Gist API ' + r.status) });
-        return sendJSON(res, 200, j);
-      }
-
-      return sendJSON(res, 405, { error: '不支持的动作或方法：' + gistAction + ' / ' + method });
-    }
-
     /* ---- 令牌自检（登录名 + scope，供前端提前发现 gist 权限缺失） ---- */
     if (method === 'GET' && q.get('user')) {
       if (!token) return sendJSON(res, 401, { error: '未登录' });
@@ -277,7 +200,6 @@ export default async function handler(req, res) {
     return sendJSON(res, 405, { error: '不支持的方法：' + method });
   } catch (e) {
     const st = e && e.status;
-    if (st === 413) return sendJSON(res, 413, { error: e.message });
     if (st === 404) return sendJSON(res, 404, { error: '仓库或路径不存在' });
     if (st === 401) return sendJSON(res, 401, { error: '令牌无效或已过期' });
     if (st === 403) return sendJSON(res, 403, { error: '权限不足或被限流：' + (e.message || '') });

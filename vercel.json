@@ -18,6 +18,7 @@
     { "source": "/api/collections", "destination": "/api/collections" },
     { "source": "/api/publish", "destination": "/api/publish" },
     { "source": "/api/repo", "destination": "/api/repo" },
+    { "source": "/api/gist", "destination": "/api/gist" },
 
     { "source": "/README.md", "destination": "/404.html" },
     { "source": "/vercel.json", "destination": "/404.html" }
