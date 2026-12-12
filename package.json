@@ -1,5 +1,6 @@
 {
   "name": "bookblacknet",
   "private": true,
+  "description": "群书阁站点（静态 + Vercel Functions）",
   "type": "module"
 }
